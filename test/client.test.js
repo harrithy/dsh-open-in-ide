@@ -134,3 +134,69 @@ test('更新界面区分检查失败、分叉和可快进状态', async (t) => {
     })
   }
 })
+
+// 页面加载后的更新提示要能操作：稍后关闭，或记住该版本不再提醒。
+test('页面加载提示插件更新，可稍后或忽略此版本', async () => {
+  const respond = (request, response) => request.route.startsWith('open-in-ide/update') && request.options.method !== 'POST'
+    ? response({ ok: true, mode: 'managed', current: '0.3.5', latest: '0.3.6', updateAvailable: true })
+    : undefined
+  const ui = browser(respond)
+  ui.fireTimers(5000)
+  await ui.settle()
+  const toast = ui.toast()
+  assert.equal(toast.props['data-kind'], 'info')
+  assert.equal(toast.props['data-interactive'], 'true')
+  assert.match(toast.children[1].children[0], /0\.3\.6/u)
+  const actions = toast.children[2].children
+  assert.deepEqual(actions.map((action) => action.children[0]), ['稍后', '不再提醒'])
+
+  actions[1].props.onClick()
+  assert.equal(ui.toast(), null)
+  assert.equal(ui.storage.get('dsh.open-in-ide.updateIgnored'), 'managed|0.3.6|')
+
+  // 同一版本在下次页面加载时不再提示。
+  const again = browser(respond, { storage: ui.storage })
+  again.fireTimers(5000)
+  await again.settle()
+  assert.equal(again.toast(), null)
+})
+
+// 宿主路由返回非 JSON（旧版插件遇到新版 DSH 的典型症状）要给出可读解释。
+test('更新检查返回非 JSON 时提示插件可能与 DSH 不兼容', async () => {
+  const ui = browser((request) => request.route.startsWith('open-in-ide/update')
+    ? { ok: true, status: 400, json: async () => { throw new SyntaxError('HTML') } }
+    : undefined)
+  ui.fireTimers(5000)
+  await ui.settle()
+  const toast = ui.toast()
+  assert.equal(toast.props['data-kind'], 'error')
+  assert.match(toast.children[1].children[0], /不兼容/u)
+  toast.children[2].children[0].props.onClick()
+  assert.equal(ui.toast(), null)
+})
+
+// git checkout 的提示要直接执行宿主更新，并沿用已有结果文案。
+test('更新提示的立即更新会请求宿主更新并报告结果', async () => {
+  const methods = []
+  const respond = (request, response) => {
+    if (!request.route.startsWith('open-in-ide/update')) return undefined
+    const method = request.options.method ?? 'GET'
+    methods.push(method)
+    if (method === 'POST') return response({ ok: true, applied: true, latest: '0.3.6', reloading: false })
+    return response({
+      ok: true, mode: 'git', current: '0.3.5', latest: '0.3.6',
+      updateAvailable: true, dirty: false, ahead: 0, trusted: true,
+    })
+  }
+  const ui = browser(respond)
+  ui.fireTimers(5000)
+  await ui.settle()
+  const actions = ui.toast().children[2].children
+  assert.deepEqual(actions.map((action) => action.children[0]), ['稍后', '立即更新'])
+
+  actions[1].props.onClick()
+  await ui.settle()
+  assert.equal(methods[0], 'GET')
+  assert.equal(methods[1], 'POST')
+  assert.match(ui.toast().children[1].children[0], /已更新到 0\.3\.6/u)
+})

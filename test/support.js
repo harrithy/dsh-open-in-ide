@@ -56,17 +56,26 @@ export function host(config = {}, options = {}) {
   return route
 }
 
-/** 模拟 DSH 的插槽与浏览器环境，执行整个 client.js 和真实点击回调。 */
-export function browser(respond) {
+/**
+ * 模拟 DSH 的插槽与浏览器环境，执行整个 client.js 和真实点击回调。
+ * `options.storage` 可注入一张 Map 作为 localStorage，用来验证跨页面加载的忽略状态。
+ */
+export function browser(respond, options = {}) {
   let definition
   let current
   let catalogue
   let timerId = 0
   const timers = new Map()
+  const storage = options.storage ?? new Map()
   const components = new Map()
   const instances = new Map()
   const handlers = new Set()
   const requests = []
+  const localStorage = {
+    getItem: (key) => (storage.has(key) ? storage.get(key) : null),
+    setItem: (key, value) => { storage.set(key, String(value)) },
+    removeItem: (key) => { storage.delete(key) },
+  }
   const h = (tag, props, ...children) => ({ tag, props, children })
   const document = {
     body: {},
@@ -100,7 +109,7 @@ export function browser(respond) {
     window: { __ModuleLoader__: { load(value) { definition = value } } },
     document,
     AbortController,
-    localStorage: { getItem: () => null },
+    localStorage,
     setTimeout(callback, ms) { const id = ++timerId; timers.set(id, { callback, ms }); return id },
     clearTimeout: (id) => timers.delete(id),
     fetch: async (route, options) => {
@@ -112,16 +121,18 @@ export function browser(respond) {
       return response({ ok: true, path: request.body?.path, editor: 'vscode' })
     },
   }, { filename: 'client.js' })
+  // 使用真实中文词典，验证错误提示与更新提示的文案而非内部状态字段。
+  const translate = (key, params = {}) => (catalogue[key] ?? key).replace(/\{(\w+)\}/gu, (_match, name) => params[name] ?? '')
   definition.factory((name) => name === 'react' ? React : {}).apply({
-    effect(setup, name) { if (name === 'open-in-ide: dictionaries') setup() },
-    locale: { register(_namespace, value) { catalogue = value.zh }, bind: () => (key) => key },
+    effect(setup, name) {
+      if (name === 'open-in-ide: dictionaries' || name === 'open-in-ide: update check timer') setup()
+    },
+    locale: { register(_namespace, value) { catalogue = value.zh }, bind: () => translate },
     slots: {
       inject(_name, register) { register() },
       register(options, component) { components.set(options.id, component) },
     },
   })
-  // 使用真实中文词典，验证错误提示的文案而非内部状态字段。
-  const translate = (key, params = {}) => (catalogue[key] ?? key).replace(/\{(\w+)\}/gu, (_match, name) => params[name] ?? '')
   function render(id, props = {}) {
     if (!instances.has(id)) instances.set(id, { hooks: [] })
     current = instances.get(id)
@@ -133,6 +144,7 @@ export function browser(respond) {
   }
   return {
     requests,
+    storage,
     render,
     response,
     settle: () => new Promise(setImmediate),

@@ -20,6 +20,10 @@ window.__ModuleLoader__.load({
     const OPEN_TIMEOUT_MS = 65_000
     const UPDATE_CHECK_TIMEOUT_MS = 65_000
     const UPDATE_APPLY_TIMEOUT_MS = 120_000
+    /** How long after page load the background update check runs. */
+    const UPDATE_NOTICE_DELAY_MS = 5000
+    /** Key holding the version signature a person chose not to be reminded about. */
+    const IGNORED_UPDATE_KEY = 'dsh.open-in-ide.updateIgnored'
     /** Browser-side preference: which editor opens file links. */
     const EDITOR_STORAGE_KEY = 'dsh.open-in-ide.editor'
     /** Key used by the plugin before its rename; read once for migration. */
@@ -82,7 +86,13 @@ window.__ModuleLoader__.load({
       'update.managedAvailable': 'New version {latest} is available on npm (current {current}). Update it from the Plugins page.',
       'update.managedUpToDate': 'Installed by the Plugin Manager; {current} is the latest npm version.',
       'update.managedFailed': 'Installed by the Plugin Manager; could not check the npm registry ({message}). Current {current}.',
-      'update.managedToast': 'Plugin update {latest} is available; update it from the Plugins page.',
+      'update.notice.git': 'Plugin update {latest} is available.',
+      'update.notice.managed': 'Plugin update {latest} is available (current {current}). Update it from Plugins → Installed.',
+      'update.notice.incompatible': 'The plugin could not reach its host routes; it may be incompatible with this DSH version. Update it from the Plugins page.',
+      'update.buttonLater': 'Later',
+      'update.buttonDismiss': "Don't remind me",
+      'update.buttonUpdateNow': 'Update now',
+      'update.notice.dismiss': 'Got it',
       'update.untrusted': 'The checkout does not point at the expected repository ({expected}); the updater will not pull.',
       'update.error': 'Could not check for updates: {message}',
       'update.disabled': 'Automatic update checks are disabled by config. Current {current}.',
@@ -95,7 +105,6 @@ window.__ModuleLoader__.load({
       'update.applied': 'Updated to {latest}; reloading the plugin…',
       'update.appliedRestart': 'Updated to {latest}; restart Harness to load it.',
       'update.applyFailed': 'Update failed: {reason}',
-      'update.toast': 'Plugin update {latest} is available (Settings → General → Plugin updates).',
       'update.reason.dirty-working-tree': 'the checkout has local changes',
       'update.reason.fetch-failed': 'could not reach the repository',
       'update.reason.no-origin': 'the checkout has no origin remote',
@@ -147,7 +156,13 @@ window.__ModuleLoader__.load({
       'update.managedAvailable': 'npm 上有新版本 {latest}（当前 {current}），请在插件页中更新。',
       'update.managedUpToDate': '当前是插件管理器安装的包，{current} 已是 npm 上的最新版本。',
       'update.managedFailed': '当前是插件管理器安装的包，检查 npm 失败（{message}）。当前 {current}。',
-      'update.managedToast': '插件有新版本 {latest}，请在插件页中更新。',
+      'update.notice.git': '插件有新版本 {latest}。',
+      'update.notice.managed': '插件有新版本 {latest}（当前 {current}），请到「插件」页 →「已安装」中更新。',
+      'update.notice.incompatible': '插件无法连接宿主路由，可能与当前 DSH 版本不兼容；请到「插件」页更新插件。',
+      'update.buttonLater': '稍后',
+      'update.buttonDismiss': '不再提醒',
+      'update.buttonUpdateNow': '立即更新',
+      'update.notice.dismiss': '知道了',
       'update.untrusted': '本地 checkout 的 origin 不是预期仓库（{expected}），更新器不会 pull。',
       'update.error': '检查更新失败：{message}',
       'update.disabled': '配置里关闭了自动检查更新。当前 {current}。',
@@ -160,7 +175,6 @@ window.__ModuleLoader__.load({
       'update.applied': '已更新到 {latest}，正在重载插件…',
       'update.appliedRestart': '已更新到 {latest}，请重启 Harness 使其生效。',
       'update.applyFailed': '更新失败：{reason}',
-      'update.toast': '插件有新版本 {latest}（设置 → 通用设置 → 插件更新）。',
       'update.reason.dirty-working-tree': '本地有未提交改动',
       'update.reason.fetch-failed': '无法访问仓库',
       'update.reason.no-origin': '本地仓库未配置 origin 远程地址',
@@ -192,6 +206,13 @@ window.__ModuleLoader__.load({
       '.dsh-oii-toast[data-kind=info] .dsh-oii-toast-icon{color:var(--dsw-alias-label-secondary)}',
       '.dsh-oii-toast[data-kind=error] .dsh-oii-toast-icon{color:var(--dsw-alias-state-error-primary)}',
       '.dsh-oii-toast-text{min-width:0}',
+      '.dsh-oii-toast[data-interactive=true]{pointer-events:auto}',
+      '.dsh-oii-toast-actions{display:flex;flex:none;gap:6px;margin-left:6px}',
+      '.dsh-oii-toast-action{border:none;border-radius:6px;padding:4px 10px;',
+      'font:inherit;font-size:12px;line-height:18px;cursor:pointer;',
+      'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}',
+      '.dsh-oii-toast-action:hover{filter:brightness(1.08)}',
+      '.dsh-oii-toast-action[data-primary=true]{background:var(--dsw-alias-brand-primary);color:#fff}',
       '@keyframes dsh-oii-toast-in{from{opacity:0;transform:translate(-50%,-6px)}to{opacity:1;transform:translate(-50%)}}',
       '@media (prefers-reduced-motion:reduce){.dsh-oii-toast{animation:none}}',
       // General-settings preference row (copied from the shipped PreferenceRow)
@@ -418,6 +439,28 @@ window.__ModuleLoader__.load({
       for (const listener of updates.listeners) listener()
     }
 
+    /**
+     * Signature of the update prompt the person chose not to be reminded about.
+     * A newer version (or new commits for a checkout) produces a new signature,
+     * so the prompt returns for it.
+     */
+    function readIgnoredUpdate() {
+      try {
+        return localStorage.getItem(IGNORED_UPDATE_KEY)
+      } catch {
+        return null
+      }
+    }
+
+    function writeIgnoredUpdate(signature) {
+      try {
+        if (typeof signature === 'string' && signature !== '') localStorage.setItem(IGNORED_UPDATE_KEY, signature)
+        else localStorage.removeItem(IGNORED_UPDATE_KEY)
+      } catch {
+        /* private mode or storage disabled: the prompt simply returns next load */
+      }
+    }
+
     /** Ask the host for the update state; `auto` lets the host skip disabled checks. */
     function fetchUpdateCheck(auto) {
       const url = auto ? UPDATE_ROUTE + '?auto=1' : UPDATE_ROUTE
@@ -473,6 +516,35 @@ window.__ModuleLoader__.load({
         })
     }
 
+    /** Apply a checkout update from the settings row or the load-time prompt. */
+    function applyUpdateWithFeedback(t) {
+      showToast('info', translate(t, 'update.updating'))
+      return requestUpdateApply().then((payload) => {
+        if (payload === null) {
+          showToast('error', translate(t, 'update.applyFailed', {
+            reason: requestErrorMessage(t, readUpdate().applyError ?? ''),
+          }))
+          requestUpdateCheck({ force: true })
+          return null
+        }
+        if (payload.ok === true && payload.applied === true) {
+          showToast('info', translate(t, payload.reloading === true ? 'update.applied' : 'update.appliedRestart', {
+            latest: typeof payload.latest === 'string' && payload.latest !== '' ? payload.latest : '',
+          }))
+          if (payload.reloading !== true) requestUpdateCheck({ force: true })
+          return payload
+        }
+        const reasonKey = 'update.reason.' + String(payload.reason ?? 'error')
+        const translated = translate(t, reasonKey)
+        const reason = translated === reasonKey
+          ? String(payload.detail ?? payload.reason ?? 'error')
+          : translated
+        showToast('error', translate(t, 'update.applyFailed', { reason }))
+        requestUpdateCheck({ force: true })
+        return payload
+      })
+    }
+
     // ── toast store ──────────────────────────────────────────────────────
 
     const toastListeners = new Set()
@@ -497,14 +569,33 @@ window.__ModuleLoader__.load({
       return toastValue
     }
 
-    function showToast(kind, text) {
-      if (toastTimer !== null) clearTimeout(toastTimer)
-      const toast = { kind, text }
+    function dismissToast() {
+      if (toastTimer !== null) {
+        clearTimeout(toastTimer)
+        toastTimer = null
+      }
+      if (toastValue !== null) publishToast(null)
+    }
+
+    /**
+     * Show one frame-wide status line. `options.actions` adds buttons;
+     * `options.persistent` keeps the line until a button dismisses it, and
+     * `options.duration` overrides the automatic hide delay.
+     */
+    function showToast(kind, text, options = {}) {
+      if (toastTimer !== null) {
+        clearTimeout(toastTimer)
+        toastTimer = null
+      }
+      const actions = Array.isArray(options.actions) ? options.actions : []
+      const toast = { kind, text, actions: actions.length === 0 ? null : actions, icon: options.icon ?? null }
       publishToast(toast)
+      if (options.persistent === true) return
+      const duration = typeof options.duration === 'number' ? options.duration : kind === 'error' ? 7000 : 3200
       toastTimer = setTimeout(() => {
         toastTimer = null
         if (toastValue === toast) publishToast(null)
-      }, kind === 'error' ? 7000 : 3200)
+      }, duration)
     }
 
     /** Dispose the stores' timers and listeners. */
@@ -646,6 +737,18 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M8 6.2v3.4', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }))
     }
 
+    function UpdateIcon() {
+      return h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+        h('path', {
+          d: 'M8 2.5v7M5.2 6.7 8 9.5l2.8-2.8',
+          stroke: 'currentColor',
+          strokeWidth: 1.6,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        }),
+        h('path', { d: 'M3 13h10', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))
+    }
+
     function ChevronIcon() {
       return h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', className: 'dsh-oii-chevron', 'aria-hidden': 'true' },
         h('path', {
@@ -674,13 +777,28 @@ window.__ModuleLoader__.load({
     function ToastView() {
       const toast = React.useSyncExternalStore(subscribeToast, readToast, readToast)
       if (toast === null) return null
+      const actions = Array.isArray(toast.actions) ? toast.actions : []
       return h('div', {
         className: 'dsh-oii-toast',
         'data-kind': toast.kind,
+        'data-interactive': actions.length === 0 ? undefined : 'true',
         role: toast.kind === 'error' ? 'alert' : 'status',
       },
-      h('span', { className: 'dsh-oii-toast-icon' }, toast.kind === 'error' ? h(AlertIcon) : h(CheckIcon)),
-      h('span', { className: 'dsh-oii-toast-text' }, toast.text))
+      h('span', { className: 'dsh-oii-toast-icon' },
+        toast.icon === 'update' ? h(UpdateIcon) : toast.kind === 'error' ? h(AlertIcon) : h(CheckIcon)),
+      h('span', { className: 'dsh-oii-toast-text' }, toast.text),
+      actions.length === 0
+        ? null
+        : h('span', { className: 'dsh-oii-toast-actions' },
+          ...actions.map((action) => h('button', {
+            type: 'button',
+            className: 'dsh-oii-toast-action',
+            'data-primary': action.primary === true ? 'true' : undefined,
+            onClick: () => {
+              dismissToast()
+              if (typeof action.onClick === 'function') action.onClick()
+            },
+          }, action.label))))
     }
 
     /**
@@ -919,29 +1037,7 @@ window.__ModuleLoader__.load({
           requestUpdateCheck({ force: true })
           return
         }
-        requestUpdateApply().then((payload) => {
-          if (payload === null) {
-            showToast('error', translate(t, 'update.applyFailed', {
-              reason: requestErrorMessage(t, readUpdate().applyError ?? ''),
-            }))
-            requestUpdateCheck({ force: true })
-            return
-          }
-          if (payload.ok === true && payload.applied === true) {
-            showToast('info', translate(t, payload.reloading === true ? 'update.applied' : 'update.appliedRestart', {
-              latest: typeof payload.latest === 'string' && payload.latest !== '' ? payload.latest : latest,
-            }))
-            if (payload.reloading !== true) requestUpdateCheck({ force: true })
-            return
-          }
-          const reasonKey = 'update.reason.' + String(payload.reason ?? 'error')
-          const translated = translate(t, reasonKey)
-          const reason = translated === reasonKey
-            ? String(payload.detail ?? payload.reason ?? 'error')
-            : translated
-          showToast('error', translate(t, 'update.applyFailed', { reason }))
-          requestUpdateCheck({ force: true })
-        })
+        applyUpdateWithFeedback(t)
       }
 
       return h('div', { className: 'dsh-oii-row' },
@@ -1076,18 +1172,58 @@ window.__ModuleLoader__.load({
           inject: () => ({ translate: translateNow }),
         }, UpdateRow))
 
-        // Background check once per page load: notice a newer version without
-        // opening Settings, and surface it through a toast.
+        // Background check once per page load: prompt for a newer plugin version,
+        // and explain a host route that no longer answers JSON (usually a DSH
+        // release this installed plugin predates) instead of failing silently.
         ctx.effect(() => {
           const timer = setTimeout(() => {
             requestUpdateCheck({ force: true, auto: true }).then((settled) => {
+              if (settled.status === 'error') {
+                if (settled.error?.code === 'invalid-response') {
+                  showToast('error', translate(translateNow, 'update.notice.incompatible'), {
+                    persistent: true,
+                    actions: [{ label: translate(translateNow, 'update.notice.dismiss'), onClick: dismissToast }],
+                  })
+                }
+                return
+              }
               if (settled.status !== 'ready' || settled.data === undefined || settled.data.updateAvailable !== true) return
-              const key = settled.data.mode === 'managed' ? 'update.managedToast' : 'update.toast'
-              showToast('info', translate(translateNow, key, {
-                latest: typeof settled.data.latest === 'string' ? settled.data.latest : '',
-              }))
+              const data = settled.data
+              const current = typeof data.current === 'string' ? data.current : '—'
+              const latest = typeof data.latest === 'string' && data.latest !== '' ? data.latest : current
+              const behind = typeof data.behind === 'number' ? String(data.behind) : ''
+              const signature = `${String(data.mode ?? '')}|${latest}|${behind}`
+              if (readIgnoredUpdate() === signature) return
+              const later = { label: translate(translateNow, 'update.buttonLater'), onClick: dismissToast }
+              const dismiss = {
+                label: translate(translateNow, 'update.buttonDismiss'),
+                onClick: () => {
+                  writeIgnoredUpdate(signature)
+                  dismissToast()
+                },
+              }
+              if (data.mode === 'managed') {
+                showToast('info', translate(translateNow, 'update.notice.managed', { latest, current }), {
+                  icon: 'update',
+                  persistent: true,
+                  actions: [later, dismiss],
+                })
+                return
+              }
+              showToast('info', translate(translateNow, 'update.notice.git', { latest }), {
+                icon: 'update',
+                persistent: true,
+                actions: [
+                  later,
+                  {
+                    label: translate(translateNow, 'update.buttonUpdateNow'),
+                    primary: true,
+                    onClick: () => { applyUpdateWithFeedback(translateNow) },
+                  },
+                ],
+              })
             })
-          }, 5000)
+          }, UPDATE_NOTICE_DELAY_MS)
           return () => {
             clearTimeout(timer)
           }

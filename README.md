@@ -171,6 +171,9 @@ described above), it can update itself while Harness keeps running:
 * When the remote has new commits the row shows the new version and an
   **Update** button. Updating runs `git pull --ff-only` in the checkout and then
   asks HMR to reload the plugin in place — no Harness restart.
+* The page-load check also raises a dismissible prompt with **Update now**,
+  **Later**, and **Don't remind me** actions, so an update does not depend on
+  opening Settings.
 * The updater only trusts the configured `updateRepository` origin. It refuses
   a dirty working tree, a foreign origin, and non-fast-forward histories.
 
@@ -178,8 +181,12 @@ A **package-manager install** cannot be pulled this way, but the same row still
 announces a newer published version: the host asks the configured npm registry
 (`updateRegistry`, default `https://registry.npmjs.org`) for the package's
 `latest` version and compares it with the installed one. The row then points at
-the **Plugins** page for the actual update, and the page-load check raises the
-same notice as a toast; the plugin never installs packages itself.
+the **Plugins** page for the actual update. The page-load check raises the same
+notice as a dismissible prompt; **Don't remind me** silences that version until
+the registry publishes a newer one. The plugin never installs packages itself.
+If the update route answers with a non-JSON body — what an out-of-date plugin
+installed on a newer DSH produces — the page says the plugin may be incompatible
+and points at the **Plugins** page.
 
 Checkout updates need `git` on `PATH` and network access to the repository;
 package-update notices need network access to the registry.
