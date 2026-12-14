@@ -17,18 +17,29 @@ export function temporaryDirectory(t) {
   return directory
 }
 
-/** 使用真实宿主路由；不启动窗口助手，文件检查走本机临时文件。 */
-export function host(config = {}) {
+/**
+ * 使用真实宿主路由；不启动窗口助手，文件检查走本机临时文件。
+ * `options.connection` 可替换 connection 服务，用同一套路由覆盖新旧 DSH 的
+ * 准入差异（旧版有 requestRejection，新版没有）。
+ */
+export function host(config = {}, options = {}) {
   const routes = new Map()
+  const registrations = []
   apply({
-    connection: { requestRejection: () => undefined },
-    webServer: { register: ({ path, handler }) => { routes.set(path, handler); return () => {} } },
+    connection: options.connection ?? { requestRejection: () => undefined },
+    webServer: {
+      register(registration) {
+        registrations.push(registration)
+        routes.set(registration.path, registration.handler)
+        return () => {}
+      },
+    },
     effect: (setup) => setup(),
     fs: { resolve() { throw new Error('use native filesystem in this fixture') } },
     sessions: { get: () => undefined },
     get: () => undefined,
   }, { focusWindow: false, ...config })
-  return async (path, method = 'GET', body) => {
+  const route = async (path, method = 'GET', body) => {
     const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])
     Object.assign(req, { method, url: path, headers: { 'content-type': 'application/json' } })
     let result
@@ -40,6 +51,9 @@ export function host(config = {}) {
     await routes.get(path)(req, res)
     return result
   }
+  /** 注册时的原始选项，供测试断言路由准入声明。 */
+  route.registrations = registrations
+  return route
 }
 
 /** 模拟 DSH 的插槽与浏览器环境，执行整个 client.js 和真实点击回调。 */

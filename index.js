@@ -16,11 +16,13 @@
  * - JetBrains family (IntelliJ IDEA, PyCharm, WebStorm, GoLand, CLion, PhpStorm,
  *   Rider, RubyMine, DataGrip, RustRover): `--line <line> <path>`
  *
- * Security: both routes are fenced by the composition's `connection` service
- * first (Host/Origin trust plus browser authentication), and the open route
- * validates its body at the wire. Launching only ever uses an executable this
- * host resolved: the browser names an editor id from a fixed set, never a
- * command line.
+ * Security: both routes are fenced before they run. DSH 0.2.2-rc.2 and older
+ * expose `connection.requestRejection` for the Host/Origin and browser
+ * authentication check; newer DSH releases removed it and moved admission to
+ * `webServer.register({ auth: 'required' })`. Both paths verify this host may
+ * launch an editor for the caller, and the open route validates its body at the
+ * wire. Launching only ever uses an executable this host resolved: the browser
+ * names an editor id from a fixed set, never a command line.
  */
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -1725,9 +1727,21 @@ export function apply(ctx, rawConfig) {
   // arrives before it finishes still uses the PowerShell fallback.
   if (process.platform === 'win32' && config.focusWindow) void warmFocusHelper()
 
+  /**
+   * DSH 0.3 removed `connection.requestRejection`; admission moved to
+   * `webServer.register({ auth })` with `required` as the default. Keep the
+   * manual fence on releases that still expose the helper, and declare route
+   * authentication on releases that do not.
+   */
+  const requestRejection = typeof ctx.connection?.requestRejection === 'function'
+    ? ctx.connection.requestRejection.bind(ctx.connection)
+    : undefined
+  const routeAuth = requestRejection === undefined ? { auth: 'required' } : {}
+
   /** Answer an untrusted/unauthenticated request; true when it was rejected. */
   const rejected = (req, res) => {
-    const rejection = ctx.connection.requestRejection({ headers: req.headers })
+    if (requestRejection === undefined) return false
+    const rejection = requestRejection({ headers: req.headers })
     if (rejection === undefined) return false
     res.statusCode = rejection
     res.end()
@@ -1907,7 +1921,7 @@ export function apply(ctx, rawConfig) {
     })
   }
 
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE_PATH, handler: open }), `open-in-ide: POST ${ROUTE_PATH}`)
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: EDITORS_PATH, handler: listEditors }), `open-in-ide: GET ${EDITORS_PATH}`)
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: UPDATE_PATH, handler: updateRoute }), `open-in-ide: GET/POST ${UPDATE_PATH}`)
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE_PATH, handler: open, ...routeAuth }), `open-in-ide: POST ${ROUTE_PATH}`)
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: EDITORS_PATH, handler: listEditors, ...routeAuth }), `open-in-ide: GET ${EDITORS_PATH}`)
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: UPDATE_PATH, handler: updateRoute, ...routeAuth }), `open-in-ide: GET/POST ${UPDATE_PATH}`)
 }

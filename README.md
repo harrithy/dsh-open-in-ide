@@ -11,7 +11,7 @@ family / JetBrains IDE — positioned at the referenced line, instead of the in-
 document preview.
 
 A DeepSeek Harness plugin (bundle + browser half). Tested with DeepSeek Harness
-`0.2.2-rc.1` (Desktop / Web profile).
+`0.2.2-rc.1` and `0.3.0-rc.1` (Desktop / Web profile).
 
 Supported editors, detected on the machine hosting the Harness:
 

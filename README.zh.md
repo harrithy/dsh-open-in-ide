@@ -10,7 +10,7 @@
 家族与 JetBrains 系列）打开对应文件并定位到引用的行，替代内置的文档预览。
 
 一个 DeepSeek Harness 插件（bundle + 浏览器半）。已在 DeepSeek Harness
-`0.2.2-rc.1`（桌面版 / Web profile）上测试。
+`0.2.2-rc.1` 与 `0.3.0-rc.1`（桌面版 / Web profile）上测试。
 
 支持的编辑器（在宿主机器上自动检测）：
 

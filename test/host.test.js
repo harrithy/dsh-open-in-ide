@@ -35,6 +35,30 @@ function repository(t) {
   return { local, peer, remote, route: host({ updateDirectory: local, updateRepository: remote }) }
 }
 
+test('DSH 0.3：无 requestRejection 时由路由 auth 准入保护，三条路由仍可响应', async () => {
+  const route = host({}, { connection: {} })
+  const registered = new Map(route.registrations.map((registration) => [registration.path, registration]))
+  for (const path of ['/open-in-ide/open', '/open-in-ide/editors', '/open-in-ide/update']) {
+    assert.equal(registered.get(path)?.auth, 'required', `${path} must declare route authentication`)
+  }
+
+  // 检测路由仍然返回 JSON；缺 path 的打开请求返回 400 JSON 而不是抛错。
+  const editors = await route('/open-in-ide/editors')
+  assert.equal(editors.status, 200)
+  assert.equal(editors.body.ok, true)
+  const opened = await route('/open-in-ide/open', 'POST', {})
+  assert.equal(opened.status, 400)
+  assert.equal(opened.body.ok, false)
+})
+
+test('旧版 DSH：仍执行 connection.requestRejection 的拒绝状态', async () => {
+  const route = host({}, { connection: { requestRejection: () => 403 } })
+  assert.equal(route.registrations[0].auth, undefined, 'legacy DSH keeps the manual fence only')
+  const editors = await route('/open-in-ide/editors')
+  assert.equal(editors.status, 403)
+  assert.equal(editors.body, null)
+})
+
 test('宿主更新检查正确报告缺失 origin、缺失远程分支与游离 HEAD', async (t) => {
   for (const state of ['no-origin', 'remote-branch-missing', 'detached-head']) {
     await t.test(state, async (t) => {
