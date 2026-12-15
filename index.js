@@ -272,6 +272,16 @@ function isAbsolutePath(value) {
   return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\')
 }
 
+/**
+ * Models often write Windows file links as URL-style absolute paths, for
+ * example `/D:/repo/src/app.ts#L42`. The leading slash belongs to the URL, not
+ * to the filesystem path: dropping it keeps `D:/...` a drive path instead of a
+ * POSIX-root path that happens to contain a colon.
+ */
+function normalizeRequestPath(value) {
+  return /^\/[A-Za-z]:[\\/]/.test(value) ? value.slice(1) : value
+}
+
 /** JSON response helper (live facts; never cached). */
 function sendJson(res, status, payload) {
   res.statusCode = status
@@ -306,9 +316,10 @@ function parseBody(text) {
   if (typeof body !== 'object' || body === null) return null
   const { sessionId, path, cwd, line, column, editor } = body
   if (typeof path !== 'string') return null
-  const trimmed = path.trim()
+  const trimmed = normalizeRequestPath(path.trim())
   if (trimmed === '' || trimmed.length > MAX_PATH_LENGTH) return null
   if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null
+  const normalizedCwd = typeof cwd === 'string' ? normalizeRequestPath(cwd) : ''
   const position = (value) => {
     if (value === undefined || value === null) return undefined
     if (!Number.isInteger(value) || value < 1 || value > MAX_POSITION) return null
@@ -320,7 +331,7 @@ function parseBody(text) {
   return {
     sessionId: typeof sessionId === 'string' && sessionId !== '' ? sessionId : null,
     path: trimmed,
-    cwd: typeof cwd === 'string' && cwd !== '' && cwd.length <= MAX_PATH_LENGTH ? cwd : null,
+    cwd: normalizedCwd !== '' && normalizedCwd.length <= MAX_PATH_LENGTH ? normalizedCwd : null,
     line: parsedLine,
     column: parsedColumn,
     editor: typeof editor === 'string' && EDITOR_IDS.has(editor) ? editor : null,

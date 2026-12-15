@@ -59,6 +59,21 @@ test('旧版 DSH：仍执行 connection.requestRejection 的拒绝状态', async
   assert.equal(editors.body, null)
 })
 
+// 聊天里的 Markdown 链接常写成 `/D:/repo/file#L27`；盘符前的斜杠是 URL 的，
+// 不能当成文件路径的一部分（否则 Windows 上会去找 `/D:/...` 而报不存在）。
+test('URL 风格的 Windows 盘符路径去掉开头斜杠后再解析', async () => {
+  const route = host({})
+  const opened = await route('/open-in-ide/open', 'POST', {
+    path: '/D:/yin/does-not-exist-for-open-in-ide/src/app.ts',
+    line: 42,
+    editor: 'vscode',
+  })
+  assert.equal(opened.status, 404)
+  assert.equal(opened.body.ok, false)
+  assert.equal(opened.body.code, 'not-found')
+  assert.equal(opened.body.message, 'no such file or folder: D:/yin/does-not-exist-for-open-in-ide/src/app.ts')
+})
+
 test('宿主更新检查正确报告缺失 origin、缺失远程分支与游离 HEAD', async (t) => {
   for (const state of ['no-origin', 'remote-branch-missing', 'detached-head']) {
     await t.test(state, async (t) => {
